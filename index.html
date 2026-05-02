@@ -52,6 +52,52 @@
       background: #f8fafc;
       font-weight: 500;
       margin-bottom: 10px;
+      font-size: 16px;
+    }
+    .date-range-container {
+      display: none;
+      gap: 8px;
+      margin-bottom: 10px;
+      animation: slideDown 0.3s ease;
+    }
+    @keyframes slideDown {
+      from { opacity: 0; transform: translateY(-10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .date-range-container.show {
+      display: flex;
+    }
+    .date-input {
+      flex: 1;
+      padding: 12px;
+      border-radius: 40px;
+      border: 1px solid #e2e8f0;
+      background: #f8fafc;
+      font-weight: 500;
+      font-size: 14px;
+      font-family: 'Poppins', sans-serif;
+    }
+    .btn-reset-date {
+      background: #ef4444;
+      color: white;
+      border: none;
+      border-radius: 40px;
+      padding: 8px 16px;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      transition: transform 0.08s linear;
+    }
+    .btn-reset-date:active {
+      transform: scale(0.96);
+    }
+    .date-range-label {
+      font-size: 11px;
+      color: #64748b;
+      margin-bottom: 4px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
     }
     .saldo-card {
       background: linear-gradient(135deg, #0f2b44, #1e3a5f);
@@ -153,10 +199,30 @@
     .export-icon.excel { background: #d1fae5; color: #10b981; }
     .export-icon.pdf { background: #fee2e2; color: #ef4444; }
     .modal-body-scrollable { max-height: 70vh; overflow-y: auto; }
+    .active-filter-badge {
+      background: #3b82f6;
+      color: white;
+      padding: 2px 8px;
+      border-radius: 12px;
+      font-size: 10px;
+      margin-left: 6px;
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.7; }
+    }
     @media (max-width: 480px) {
       .stat-grid { grid-template-columns: 1fr; }
       .btn-mobile { font-size: 0.7rem; padding: 8px 0; }
       .action-buttons { gap: 6px; }
+      .date-range-container {
+        flex-direction: column;
+      }
+      .btn-reset-date {
+        width: 100%;
+        padding: 10px;
+      }
     }
   </style>
 </head>
@@ -173,7 +239,24 @@
       <option value="mingguan">📅 Minggu Ini</option>
       <option value="bulanan">📆 Bulan Ini</option>
       <option value="tahunan">🗓️ Tahun Ini</option>
+      <option value="custom">🔍 Rentang Tanggal Kustom</option>
     </select>
+
+    <!-- RENTANG TANGGAL KUSTOM -->
+    <div id="dateRangeContainer" class="date-range-container">
+      <div style="flex: 1;">
+        <div class="date-range-label">📅 Dari Tanggal</div>
+        <input type="date" id="tglAwal" class="date-input">
+      </div>
+      <div style="flex: 1;">
+        <div class="date-range-label">📅 Sampai Tanggal</div>
+        <input type="date" id="tglAkhir" class="date-input">
+      </div>
+      <button class="btn-reset-date" id="btnResetTanggal" style="display: none;">
+        <i class="bi bi-x-circle"></i> Reset
+      </button>
+    </div>
+    <!-- END RENTANG TANGGAL -->
 
     <div class="saldo-card">
       <div class="saldo-row" id="totalInfo">
@@ -260,6 +343,11 @@
   let currentPage = 1;
   const itemsPerPage = 5;
   let pieChartInstance = null, barChartInstance = null, doughnutChartInstance = null;
+  
+  // State untuk filter tanggal kustom di menu utama
+  let customDateActive = false;
+  let customTglAwal = '';
+  let customTglAkhir = '';
 
   function loadFromLocalStorage() { const saved = localStorage.getItem('laporanKeuangan'); if (saved) { transaksiData = JSON.parse(saved); nextId = transaksiData.length > 0 ? Math.max(...transaksiData.map(t => t.id)) + 1 : 1; } else { transaksiData = []; nextId = 1; } }
   function saveToLocalStorage() { localStorage.setItem('laporanKeuangan', JSON.stringify(transaksiData)); }
@@ -270,21 +358,179 @@
   const kategoriMap = { "Pemasukan": ["Tagihan Internet", "Bonus", "Investasi", "Hadiah", "Lainnya"], "Pengeluaran": ["Makanan & Minuman", "Rokok", "Transportasi", "Hiburan", "Belanja", "Tagihan", "Service", "Angsuran / Bayar Hutang", "Sedekah", "Lainnya"] };
   function updateKategori() { const jenis = $("#jenis").val(); const kategoriSelect = $("#kategori"); kategoriSelect.empty().append('<option value="">Pilih kategori</option>'); if (jenis && kategoriMap[jenis]) { kategoriMap[jenis].forEach(k => kategoriSelect.append(`<option value="${k}">${k}</option>`)); } }
 
-  function filterByPeriode(tanggalStr, periode) { if (periode === 'all') return true; const [y, m, d] = tanggalStr.split('-').map(Number); const tanggal = new Date(y, m-1, d); const now = new Date(); if (periode === 'mingguan') { const start = new Date(now); start.setDate(now.getDate() - now.getDay() + (now.getDay() === 0 ? -6 : 1)); start.setHours(0,0,0,0); const end = new Date(start); end.setDate(start.getDate() + 6); return tanggal >= start && tanggal <= end; } if (periode === 'bulanan') return tanggal.getMonth() === now.getMonth() && tanggal.getFullYear() === now.getFullYear(); if (periode === 'tahunan') return tanggal.getFullYear() === now.getFullYear(); return true; }
-  function getFilteredData() { const periode = $('#filterPeriode').val(); return transaksiData.filter(r => filterByPeriode(r.tanggal, periode)).sort((a,b) => b.tanggal.localeCompare(a.tanggal)); }
-  function getRingkasanData() { const tglAwal = $("#ringkasanTglAwal").val(); const tglAkhir = $("#ringkasanTglAkhir").val(); const jenisFilter = $("#ringkasanJenis").val(); let filtered = [...transaksiData]; if (tglAwal) filtered = filtered.filter(t => t.tanggal >= tglAwal); if (tglAkhir) filtered = filtered.filter(t => t.tanggal <= tglAkhir); if (jenisFilter !== 'all') filtered = filtered.filter(t => t.jenis === jenisFilter); return filtered.sort((a,b) => b.tanggal.localeCompare(a.tanggal)); }
+  // 🔥 FUNGSI FILTER TANGGAL KUSTOM 🔥
+  function isWithinCustomRange(tanggalStr) {
+    if (!customDateActive || !customTglAwal || !customTglAkhir) return true;
+    return tanggalStr >= customTglAwal && tanggalStr <= customTglAkhir;
+  }
 
-  function updateFooter() { const filtered = getFilteredData(); let totalIn = 0, totalOut = 0; filtered.forEach(r => { if (r.jenis === 'Pemasukan') totalIn += r.jumlah; else totalOut += r.jumlah; }); const saldo = totalIn - totalOut; $('#totalInfo').html(`<span class="saldo-item"><i class="fa-solid fa-arrow-up"></i> ${formatRupiah(totalIn)}</span><span class="saldo-item"><i class="fa-solid fa-arrow-down"></i> ${formatRupiah(totalOut)}</span><span class="saldo-item"><i class="fa-solid fa-wallet"></i> ${formatRupiah(saldo)}</span>`); }
+  function filterByPeriode(tanggalStr, periode) {
+    // Jika filter kustom aktif, gunakan filter rentang tanggal
+    if (customDateActive) {
+      return isWithinCustomRange(tanggalStr);
+    }
+    
+    if (periode === 'all') return true;
+    if (periode === 'custom') return isWithinCustomRange(tanggalStr);
+    
+    const [y, m, d] = tanggalStr.split('-').map(Number);
+    const tanggal = new Date(y, m-1, d);
+    const now = new Date();
+    if (periode === 'mingguan') { 
+      const start = new Date(now); 
+      start.setDate(now.getDate() - now.getDay() + (now.getDay() === 0 ? -6 : 1)); 
+      start.setHours(0,0,0,0); 
+      const end = new Date(start); 
+      end.setDate(start.getDate() + 6); 
+      return tanggal >= start && tanggal <= end; 
+    } 
+    if (periode === 'bulanan') return tanggal.getMonth() === now.getMonth() && tanggal.getFullYear() === now.getFullYear(); 
+    if (periode === 'tahunan') return tanggal.getFullYear() === now.getFullYear(); 
+    return true; 
+  }
+  
+  function getFilteredData() { 
+    const periode = $('#filterPeriode').val(); 
+    return transaksiData.filter(r => filterByPeriode(r.tanggal, periode)).sort((a,b) => b.tanggal.localeCompare(a.tanggal)); 
+  }
+  
+  function getRingkasanData() { 
+    const tglAwal = $("#ringkasanTglAwal").val(); 
+    const tglAkhir = $("#ringkasanTglAkhir").val(); 
+    const jenisFilter = $("#ringkasanJenis").val(); 
+    let filtered = [...transaksiData]; 
+    if (tglAwal) filtered = filtered.filter(t => t.tanggal >= tglAwal); 
+    if (tglAkhir) filtered = filtered.filter(t => t.tanggal <= tglAkhir); 
+    if (jenisFilter !== 'all') filtered = filtered.filter(t => t.jenis === jenisFilter); 
+    return filtered.sort((a,b) => b.tanggal.localeCompare(a.tanggal)); 
+  }
 
-  function renderList() { const filtered = getFilteredData(); const totalPages = Math.ceil(filtered.length / itemsPerPage); if (currentPage > totalPages) currentPage = totalPages || 1; const start = (currentPage - 1) * itemsPerPage; const pageData = filtered.slice(start, start + itemsPerPage); if (pageData.length === 0) { $('#transactionList').html('<div class="empty-state"><i class="fa-solid fa-receipt fa-2x mb-2"></i><p>Belum ada catatan<br>Tekan Tombol Tambah</p></div>'); } else { let html = ''; pageData.forEach(t => { html += `<div class="transaction-item ${t.jenis.toLowerCase()}"><div class="transaction-row"><div class="transaction-date"><i class="fa-regular fa-calendar"></i> ${t.tanggal}</div><div class="transaction-category">${t.kategori}</div></div><div class="transaction-row"><span>${t.jenis === 'Pemasukan' ? '💵' : '💸'} ${t.jenis}</span><span class="transaction-amount">${formatRupiah(t.jumlah)}</span></div><div class="transaction-meta"><span><i class="fa-regular fa-credit-card"></i> ${t.metode}</span><div class="action-icons"><button onclick="editData(${t.id})" class="edit-btn"><i class="fa-solid fa-pencil"></i></button><button onclick="deleteData(${t.id})" class="delete-btn"><i class="fa-solid fa-trash-can"></i></button></div></div>${t.deskripsi ? `<div class="small text-muted mt-1"><i class="fa-regular fa-note-sticky"></i> ${t.deskripsi.substring(0, 40)}</div>` : ''}</div>`; }); $('#transactionList').html(html); } $('#pageInfo').text(`Halaman ${currentPage} dari ${totalPages || 1}`); $('#prevPage').prop('disabled', currentPage === 1); $('#nextPage').prop('disabled', currentPage === totalPages || totalPages === 0); updateFooter(); }
+  // 🔥 UPDATE TAMPILAN FILTER TANGGAL 🔥
+  function updateDateRangeVisibility() {
+    const periode = $('#filterPeriode').val();
+    const container = $('#dateRangeContainer');
+    const btnReset = $('#btnResetTanggal');
+    
+    if (periode === 'custom') {
+      container.addClass('show');
+      customDateActive = true;
+      
+      // Set nilai default jika kosong
+      if (!$('#tglAwal').val()) {
+        const today = new Date();
+        const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
+        $('#tglAwal').val(firstDay.toISOString().split('T')[0]);
+        $('#tglAkhir').val(today.toISOString().split('T')[0]);
+      }
+      
+      customTglAwal = $('#tglAwal').val();
+      customTglAkhir = $('#tglAkhir').val();
+      btnReset.show();
+    } else {
+      container.removeClass('show');
+      customDateActive = false;
+      customTglAwal = '';
+      customTglAkhir = '';
+      btnReset.hide();
+    }
+  }
+
+  function applyCustomDateFilter() {
+    customTglAwal = $('#tglAwal').val();
+    customTglAkhir = $('#tglAkhir').val();
+    
+    if (customTglAwal && customTglAkhir) {
+      if (customTglAwal > customTglAkhir) {
+        Swal.fire({
+          icon: 'warning',
+          title: 'Tanggal Tidak Valid',
+          text: 'Tanggal awal tidak boleh lebih besar dari tanggal akhir',
+          toast: true,
+          timer: 2000,
+          showConfirmButton: false
+        });
+        
+        // Tukar tanggal
+        const temp = customTglAwal;
+        customTglAwal = customTglAkhir;
+        customTglAkhir = temp;
+        $('#tglAwal').val(customTglAwal);
+        $('#tglAkhir').val(customTglAkhir);
+      }
+      
+      currentPage = 1;
+      renderList();
+    }
+  }
+
+  function resetCustomDate() {
+    $('#tglAwal').val('');
+    $('#tglAkhir').val('');
+    customTglAwal = '';
+    customTglAkhir = '';
+    customDateActive = false;
+    $('#filterPeriode').val('all');
+    $('#dateRangeContainer').removeClass('show');
+    $('#btnResetTanggal').hide();
+    currentPage = 1;
+    renderList();
+  }
+
+  function updateFooter() { 
+    const filtered = getFilteredData(); 
+    let totalIn = 0, totalOut = 0; 
+    filtered.forEach(r => { 
+      if (r.jenis === 'Pemasukan') totalIn += r.jumlah; 
+      else totalOut += r.jumlah; 
+    }); 
+    const saldo = totalIn - totalOut; 
+    $('#totalInfo').html(`<span class="saldo-item"><i class="fa-solid fa-arrow-up"></i> ${formatRupiah(totalIn)}</span><span class="saldo-item"><i class="fa-solid fa-arrow-down"></i> ${formatRupiah(totalOut)}</span><span class="saldo-item"><i class="fa-solid fa-wallet"></i> ${formatRupiah(saldo)}</span>`); 
+  }
+
+  function renderList() { 
+    const filtered = getFilteredData(); 
+    const totalPages = Math.ceil(filtered.length / itemsPerPage); 
+    if (currentPage > totalPages) currentPage = totalPages || 1; 
+    const start = (currentPage - 1) * itemsPerPage; 
+    const pageData = filtered.slice(start, start + itemsPerPage); 
+    
+    // Tampilkan badge filter aktif
+    let filterInfo = '';
+    if (customDateActive && customTglAwal && customTglAkhir) {
+      filterInfo = `<div class="text-center mb-2">
+        <span class="active-filter-badge">
+          <i class="bi bi-funnel-fill"></i> 
+          Filter: ${customTglAwal} s/d ${customTglAkhir} 
+          (${filtered.length} transaksi)
+        </span>
+      </div>`;
+    }
+    
+    if (pageData.length === 0) { 
+      $('#transactionList').html(filterInfo + '<div class="empty-state"><i class="fa-solid fa-receipt fa-2x mb-2"></i><p>Belum ada catatan<br>untuk periode ini</p></div>'); 
+    } else { 
+      let html = filterInfo; 
+      pageData.forEach(t => { 
+        html += `<div class="transaction-item ${t.jenis.toLowerCase()}"><div class="transaction-row"><div class="transaction-date"><i class="fa-regular fa-calendar"></i> ${t.tanggal}</div><div class="transaction-category">${t.kategori}</div></div><div class="transaction-row"><span>${t.jenis === 'Pemasukan' ? '💵' : '💸'} ${t.jenis}</span><span class="transaction-amount">${formatRupiah(t.jumlah)}</span></div><div class="transaction-meta"><span><i class="fa-regular fa-credit-card"></i> ${t.metode}</span><div class="action-icons"><button onclick="editData(${t.id})" class="edit-btn"><i class="fa-solid fa-pencil"></i></button><button onclick="deleteData(${t.id})" class="delete-btn"><i class="fa-solid fa-trash-can"></i></button></div></div>${t.deskripsi ? `<div class="small text-muted mt-1"><i class="fa-regular fa-note-sticky"></i> ${t.deskripsi.substring(0, 40)}</div>` : ''}</div>`; 
+      }); 
+      $('#transactionList').html(html); 
+    } 
+    $('#pageInfo').text(`Halaman ${currentPage} dari ${totalPages || 1}`); 
+    $('#prevPage').prop('disabled', currentPage === 1); 
+    $('#nextPage').prop('disabled', currentPage === totalPages || totalPages === 0); 
+    updateFooter(); 
+  }
 
   // ========== JSON BACKUP ==========
   window.downloadJsonBackup = function() { if (transaksiData.length === 0) { Swal.fire({ icon: 'warning', title: 'Data kosong', text: 'Tidak ada transaksi untuk dicadangkan.' }); return; } const dataStr = JSON.stringify(transaksiData, null, 2); const blob = new Blob([dataStr], { type: 'application/json' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `backup_uangku_${new Date().toISOString().slice(0,19).replace(/:/g, '-')}.json`; document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url); Swal.fire({ icon: 'success', title: 'Backup berhasil', text: 'File JSON sudah diunduh.', timer: 1500, showConfirmButton: false }); bootstrap.Modal.getInstance(document.getElementById('jsonActionModal')).hide(); };
+  
   function importJsonFile(file) { const reader = new FileReader(); reader.onload = function(e) { try { const imported = JSON.parse(e.target.result); if (!Array.isArray(imported)) throw new Error('Format bukan array transaksi'); const isValid = imported.every(item => item.id && item.tanggal && item.jenis && typeof item.jumlah === 'number'); if (!isValid) throw new Error('Struktur JSON tidak sesuai (butuh id, tanggal, jenis, jumlah)'); transaksiData = imported; nextId = transaksiData.length > 0 ? Math.max(...transaksiData.map(t => t.id)) + 1 : 1; saveToLocalStorage(); currentPage = 1; renderList(); Swal.fire({ icon: 'success', title: 'Pemulihan sukses', text: `Data berhasil diimpor (${transaksiData.length} transaksi).`, timer: 1800, showConfirmButton: false }); bootstrap.Modal.getInstance(document.getElementById('jsonActionModal')).hide(); } catch (err) { Swal.fire({ icon: 'error', title: 'Gagal memproses file', text: err.message }); } }; reader.onerror = () => Swal.fire({ icon: 'error', title: 'Error', text: 'Gagal membaca file' }); reader.readAsText(file); }
+  
   function setupJsonUpload() { const fileInput = $('#jsonFileInput')[0]; $('#uploadJsonTrigger').on('click', function(e) { e.stopPropagation(); fileInput.click(); }); fileInput.addEventListener('change', function(event) { if (event.target.files && event.target.files.length > 0) { const file = event.target.files[0]; Swal.fire({ title: 'Pulihkan Data?', text: 'Data yang ada sekarang akan digantikan oleh isi file JSON. Pastikan sudah backup. Lanjutkan?', icon: 'warning', showCancelButton: true, confirmButtonColor: '#3b82f6', confirmButtonText: 'Ya, pulihkan!' }).then((result) => { if (result.isConfirmed) { importJsonFile(file); } fileInput.value = ''; }); } }); }
 
   // ========== EXPORT ==========
   window.exportAsExcel = function() { const dataToExport = getFilteredData(); if (dataToExport.length === 0) { Swal.fire({ icon: 'warning', title: 'Tidak ada data', text: 'Tidak ada transaksi untuk diexport' }); return; } const exportData = dataToExport.map(t => ({ 'ID': t.id, 'Tanggal': t.tanggal, 'Jenis': t.jenis, 'Kategori': t.kategori, 'Jumlah': formatRupiah(t.jumlah), 'Metode': t.metode, 'Deskripsi': t.deskripsi || '-' })); const ws = XLSX.utils.json_to_sheet(exportData); ws['!cols'] = [{ wch: 8 }, { wch: 12 }, { wch: 12 }, { wch: 15 }, { wch: 18 }, { wch: 15 }, { wch: 30 }]; const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Laporan Keuangan'); XLSX.writeFile(wb, `laporan_keuangan_${new Date().toISOString().slice(0,19).replace(/:/g, '-')}.xlsx`); Swal.fire({ icon: 'success', title: 'Berhasil!', text: 'File Excel diunduh', timer: 1500, showConfirmButton: false }); bootstrap.Modal.getInstance(document.getElementById('exportModal')).hide(); };
+  
   window.exportAsPDF = function() { const dataToExport = getFilteredData(); if (dataToExport.length === 0) { Swal.fire({ icon: 'warning', title: 'Tidak ada data', text: 'Tidak ada transaksi untuk diexport' }); return; } const { jsPDF } = window.jspdf; const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' }); let totalIn=0,totalOut=0; dataToExport.forEach(t => { if(t.jenis === 'Pemasukan') totalIn += t.jumlah; else totalOut += t.jumlah; }); doc.setFontSize(18); doc.setTextColor(30,58,95); doc.text('Laporan Keuangan', 14, 20); doc.setFontSize(10); doc.setTextColor(100,116,139); doc.text(`Periode: ${$('#filterPeriode option:selected').text()}`, 14, 30); doc.text(`Tanggal cetak: ${new Date().toLocaleDateString('id-ID')}`, 14, 36); doc.setFontSize(11); doc.setTextColor(0,0,0); doc.text(`Total Pemasukan: ${formatRupiah(totalIn)}`, 14, 46); doc.text(`Total Pengeluaran: ${formatRupiah(totalOut)}`, 14, 53); doc.text(`Sisa Saldo: ${formatRupiah(totalIn-totalOut)}`, 14, 60); const tableData = dataToExport.map(t => [ t.id, t.tanggal, t.jenis, t.kategori, formatRupiah(t.jumlah), t.metode, t.deskripsi || '-' ]); doc.autoTable({ startY: 68, head: [['ID','Tanggal','Jenis','Kategori','Jumlah','Metode','Deskripsi']], body: tableData, theme: 'striped', headStyles: { fillColor: [30,58,95], textColor: 255, fontSize: 9 }, bodyStyles: { fontSize: 8 }, margin: { left: 10, right: 10 } }); doc.save(`laporan_keuangan_${new Date().toISOString().slice(0,19).replace(/:/g, '-')}.pdf`); Swal.fire({ icon: 'success', title: 'Berhasil!', text: 'File PDF diunduh', timer: 1500, showConfirmButton: false }); bootstrap.Modal.getInstance(document.getElementById('exportModal')).hide(); };
   
   // ========== DASHBOARD ==========
@@ -357,16 +603,36 @@
     $("#transaksiForm")[0].reset(); 
     $("#idTransaksi").val(''); 
     $("#kategori").empty().append('<option value="">Pilih kategori</option>'); 
-    // reset juga textarea uppercase style tidak masalah
   }
 
   $(document).ready(function() {
-    loadFromLocalStorage(); renderList();
+    loadFromLocalStorage(); 
+    renderList();
+    
     $("#btnSimpan").click(saveData);
     $("#btnExport").click(() => new bootstrap.Modal('#exportModal').show());
     $('#btnJsonMenu').click(() => new bootstrap.Modal('#jsonActionModal').show());
     setupJsonUpload();
-    $('#filterPeriode').change(() => { currentPage = 1; renderList(); });
+    
+    // 🔥 EVENT LISTENER UNTUK FILTER TANGGAL KUSTOM 🔥
+    $('#filterPeriode').change(function() {
+      updateDateRangeVisibility();
+      currentPage = 1;
+      renderList();
+    });
+    
+    // Event listener untuk input tanggal
+    $('#tglAwal, #tglAkhir').on('change', function() {
+      if ($('#filterPeriode').val() === 'custom') {
+        applyCustomDateFilter();
+      }
+    });
+    
+    // Tombol reset tanggal
+    $('#btnResetTanggal').click(function() {
+      resetCustomDate();
+    });
+    
     $("#jenis").change(updateKategori);
     $('#ringkasanModal').on('shown.bs.modal', loadRingkasanDashboard);
     $("#btnApplyFilter").click(loadRingkasanDashboard);
